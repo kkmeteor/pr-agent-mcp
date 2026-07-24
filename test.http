@@ -1,0 +1,67 @@
+### Test Webhook - Simulate Gitea PR Opened Event
+POST http://localhost:9000/webhook
+Content-Type: application/json
+X-Gitea-Event: pull_request
+
+{
+  "action": "opened",
+  "number": 2,
+  "pull_request": {
+    "id": 2,
+    "number": 2,
+    "title": "Test PR for auto-review",
+    "html_url": "http://10.10.11.52:3000/SinoUnion/code_review_mcp/pulls/2",
+    "state": "open",
+    "user": {
+      "login": "tester",
+      "id": 1
+    },
+    "base": {
+      "ref": "main",
+      "repo": {
+        "full_name": "SinoUnion/code_review_mcp"
+      }
+    },
+    "head": {
+      "ref": "feature-branch",
+      "repo": {
+        "full_name": "SinoUnion/code_review_mcp"
+      }
+    }
+  },
+  "repository": {
+    "id": 1,
+    "full_name": "SinoUnion/code_review_mcp",
+    "html_url": "http://10.10.11.52:3000/SinoUnion/code_review_mcp"
+  }
+}
+
+### Test Webhook - Ignored Event (push)
+POST http://localhost:9000/webhook
+Content-Type: application/json
+X-Gitea-Event: push
+
+{
+  "ref": "refs/heads/main",
+  "repository": {
+    "full_name": "SinoUnion/code_review_mcp"
+  }
+}
+
+### Test Webhook - Ignored Action (closed)
+POST http://localhost:9000/webhook
+Content-Type: application/json
+X-Gitea-Event: pull_request
+
+{
+  "action": "closed",
+  "number": 2,
+  "pull_request": {
+    "id": 2,
+    "title": "Test PR",
+    "html_url": "http://10.10.11.52:3000/SinoUnion/code_review_mcp/pulls/2"
+  },
+  "repository": {
+    "full_name": "SinoUnion/code_review_mcp"
+  }
+}
