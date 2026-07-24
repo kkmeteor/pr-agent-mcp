@@ -1,3 +1,5 @@
+**English** | **[中文](README.zh-CN.md)**
+
 # PR-Agent MCP SSE Server
 
 A MCP (Model Context Protocol) SSE server that exposes [pr-agent](https://github.com/Codium-ai/pr-agent) CLI commands as MCP tools, with optional Gitea webhook integration for automatic PR review.
