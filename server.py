@@ -5,10 +5,14 @@ Run with: python server.py
 """
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import sys
 
 from mcp.server.fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -18,6 +22,13 @@ SUBPROCESS_TIMEOUT = 300  # seconds
 
 HOST = "0.0.0.0"
 PORT = 9000
+
+# Webhook configuration
+# Set WEBHOOK_SECRET to the same secret configured in Gitea webhook settings.
+# Leave empty to disable signature verification (not recommended for production).
+WEBHOOK_SECRET = ""
+# Actions to auto-trigger when a PR is opened
+AUTO_ACTIONS = ["review", "describe", "improve"]
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -194,10 +205,100 @@ async def generate_labels(pr_url: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Webhook: auto-trigger on PR events
+# ---------------------------------------------------------------------------
+
+def _verify_signature(body: bytes, signature: str, secret: str) -> bool:
+    """Verify Gitea webhook HMAC-SHA256 signature."""
+    expected = hmac.new(
+        secret.encode("utf-8"), body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature)
+
+
+async def _auto_review_pr(pr_url: str) -> None:
+    """
+    Background task: run review, describe, and improve on a PR sequentially.
+    Results are logged and pr-agent posts comments to the PR automatically.
+    """
+    logger.info("[WEBHOOK] Starting auto-review for PR: %s", pr_url)
+    for action in AUTO_ACTIONS:
+        logger.info("[WEBHOOK] Running action '%s' on %s", action, pr_url)
+        try:
+            output = await _run_pr_agent([f"--pr_url={pr_url}", action])
+            logger.info(
+                "[WEBHOOK] Action '%s' completed for %s. Output length: %d chars",
+                action, pr_url, len(output),
+            )
+            logger.debug("[WEBHOOK] Action '%s' output:\n%s", action, output[:3000])
+        except Exception:
+            logger.exception("[WEBHOOK] Action '%s' failed for %s", action, pr_url)
+    logger.info("[WEBHOOK] All auto-actions completed for PR: %s", pr_url)
+
+
+@mcp.custom_route("/webhook", methods=["POST"])
+async def handle_webhook(request: Request) -> Response:
+    """
+    Gitea webhook endpoint. Accepts pull_request events and triggers
+    automatic review/describe/improve in the background.
+    """
+    body = await request.body()
+
+    # Signature verification (if secret is configured)
+    if WEBHOOK_SECRET:
+        signature = request.headers.get("X-Gitea-Signature", "")
+        if not signature or not _verify_signature(body, signature, WEBHOOK_SECRET):
+            logger.warning("[WEBHOOK] Invalid or missing signature")
+            return JSONResponse({"error": "Invalid signature"}, status_code=403)
+
+    # Parse event type
+    event_type = request.headers.get("X-Gitea-Event", "")
+    if event_type != "pull_request":
+        logger.info("[WEBHOOK] Ignoring event type: %s", event_type)
+        return JSONResponse({"status": "ignored", "reason": f"event '{event_type}' not handled"})
+
+    # Parse payload
+    try:
+        payload = await request.json()
+    except Exception:
+        logger.error("[WEBHOOK] Failed to parse JSON payload")
+        return JSONResponse({"error": "Invalid JSON"}, status_code=400)
+
+    action = payload.get("action", "")
+    if action != "opened":
+        logger.info("[WEBHOOK] Ignoring pull_request action: %s", action)
+        return JSONResponse({"status": "ignored", "reason": f"action '{action}' not handled"})
+
+    # Extract PR URL
+    pr_url = payload.get("pull_request", {}).get("html_url", "")
+    if not pr_url:
+        logger.error("[WEBHOOK] No pull_request.html_url in payload")
+        return JSONResponse({"error": "Missing PR URL"}, status_code=400)
+
+    pr_title = payload.get("pull_request", {}).get("title", "(unknown)")
+    repo_name = payload.get("repository", {}).get("full_name", "(unknown)")
+    logger.info(
+        "[WEBHOOK] PR opened: %s in %s — %s",
+        pr_url, repo_name, pr_title,
+    )
+
+    # Launch background task (non-blocking)
+    asyncio.create_task(_auto_review_pr(pr_url))
+
+    return JSONResponse({
+        "status": "accepted",
+        "pr_url": pr_url,
+        "actions": AUTO_ACTIONS,
+    })
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     logger.info("Starting PR-Agent MCP SSE Server on %s:%d", HOST, PORT)
-    logger.info("SSE endpoint:  http://%s:%d/sse", HOST, PORT)
-    logger.info("pr-agent path: %s", PR_AGENT_EXE)
+    logger.info("SSE endpoint:    http://%s:%d/sse", HOST, PORT)
+    logger.info("Webhook endpoint: http://%s:%d/webhook", HOST, PORT)
+    logger.info("Auto actions:    %s", ", ".join(AUTO_ACTIONS))
+    logger.info("pr-agent path:   %s", PR_AGENT_EXE)
     mcp.run("sse")
