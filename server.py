@@ -1,8 +1,10 @@
 """
-PR-Agent MCP SSE Server
-Exposes pr-agent CLI commands as MCP tools via SSE transport.
-Run with: python server.py
+PR-Agent MCP Server
+Exposes pr-agent CLI commands as MCP tools via SSE and/or StreamableHTTP transport.
+Run with: python server.py [--transport sse|streamable-http|both]
 """
+
+import argparse
 
 import asyncio
 import hashlib
@@ -119,6 +121,7 @@ mcp = FastMCP(
     port=PORT,
     sse_path="/sse",
     message_path="/messages/",
+    streamable_http_path="/mcp",
 )
 
 
@@ -361,12 +364,84 @@ async def handle_webhook(request: Request) -> Response:
 
 
 # ---------------------------------------------------------------------------
+# CLI argument parsing
+# ---------------------------------------------------------------------------
+def _parse_args() -> argparse.Namespace:
+    """Parse command-line arguments for transport selection."""
+    parser = argparse.ArgumentParser(description="PR-Agent MCP Server")
+    parser.add_argument(
+        "--transport",
+        choices=["sse", "streamable-http", "both"],
+        default="both",
+        help="Transport protocol: sse, streamable-http, or both (default: both)",
+    )
+    return parser.parse_args()
+
+
+def _run_combined(mcp_instance: FastMCP) -> None:
+    """
+    Run both SSE and StreamableHTTP transports simultaneously on the same port
+    by merging routes from both Starlette apps into a single combined app.
+    """
+    import anyio
+    import uvicorn
+    from starlette.applications import Starlette
+    from starlette.routing import Mount, Route
+
+    async def _serve() -> None:
+        # Build both sub-apps
+        sse_app = mcp_instance.sse_app()
+        http_app = mcp_instance.streamable_http_app()
+
+        # Collect routes from both apps (skip custom routes — they are
+        # already included in each sub-app and would cause duplicates)
+        combined_routes: list[Route | Mount] = []
+        combined_routes.extend(sse_app.routes)
+        # streamable_http_app routes include custom routes again;
+        # only pick the streamable-http endpoint route
+        for route in http_app.routes:
+            if isinstance(route, Route) and route.path == mcp_instance.settings.streamable_http_path:
+                combined_routes.append(route)
+                break
+
+        combined_app = Starlette(
+            debug=mcp_instance.settings.debug,
+            routes=combined_routes,
+            lifespan=lambda app: mcp_instance.session_manager.run(),
+        )
+
+        config = uvicorn.Config(
+            combined_app,
+            host=mcp_instance.settings.host,
+            port=mcp_instance.settings.port,
+            log_level=mcp_instance.settings.log_level.lower(),
+        )
+        server = uvicorn.Server(config)
+        await server.serve()
+
+    anyio.run(_serve)
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    logger.info("Starting PR-Agent MCP SSE Server on %s:%d", HOST, PORT)
-    logger.info("SSE endpoint:    http://%s:%d/sse", HOST, PORT)
+    args = _parse_args()
+    transport = args.transport
+
+    logger.info("Starting PR-Agent MCP Server on %s:%d", HOST, PORT)
+    logger.info("Transport:       %s", transport)
+    if transport in ("sse", "both"):
+        logger.info("SSE endpoint:          http://%s:%d/sse", HOST, PORT)
+    if transport in ("streamable-http", "both"):
+        logger.info("StreamableHTTP endpoint: http://%s:%d/mcp", HOST, PORT)
     logger.info("Webhook endpoint: http://%s:%d/webhook", HOST, PORT)
     logger.info("Auto actions:    %s", ", ".join(AUTO_ACTIONS))
     logger.info("pr-agent path:   %s", PR_AGENT_EXE)
-    mcp.run("sse")
+
+    if transport == "sse":
+        mcp.run("sse")
+    elif transport == "streamable-http":
+        mcp.run("streamable-http")
+    else:
+        _run_combined(mcp)

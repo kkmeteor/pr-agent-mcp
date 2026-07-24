@@ -1,0 +1,11 @@
+# PR-Agent MCP SSE Server dependencies
+#
+# NOTE: pr-agent is NOT listed here because the server calls it as a subprocess
+#       (via the path configured in server.py), not as a Python import.
+#       Make sure pr-agent is already installed in the target environment.
+#
+# Install:
+#   pip install -r requirements.txt
+
+# MCP framework + SSE transport (brings in uvicorn, starlette, sse-starlette)
+mcp>=1.2.0
