@@ -17,7 +17,8 @@ if (-not (Test-Path $ServerScript)) {
 Write-Host "Starting PR-Agent MCP SSE Server..." -ForegroundColor Cyan
 Write-Host "Python:  $PythonExe"
 Write-Host "Script:  $ServerScript"
-Write-Host "SSE URL: http://0.0.0.0:9000/sse"
+Write-Host "SSE URL:     http://0.0.0.0:9000/sse"
+Write-Host "Webhook URL: http://0.0.0.0:9000/webhook"
 Write-Host ""
 
 & $PythonExe $ServerScript

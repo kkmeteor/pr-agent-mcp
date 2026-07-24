@@ -7,8 +7,12 @@ Run with: python server.py
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
+import os
 import sys
+import tomllib
+from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
@@ -38,6 +42,69 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("pr-agent-mcp")
+
+# ---------------------------------------------------------------------------
+# Load pr-agent config from ~/.secrets.toml
+# ---------------------------------------------------------------------------
+_SECRETS_TOML_PATH = Path.home() / ".secrets.toml"
+
+
+def _build_pr_agent_env() -> dict[str, str]:
+    """
+    Read ~/.secrets.toml and convert it to dynaconf-compatible environment
+    variables (SECTION__KEY format). This ensures pr-agent subprocess picks up
+    the correct git_provider, gitea URL/token, openai key, etc.
+
+    Existing environment variables are NOT overridden — shell-level env vars
+    always take precedence over .secrets.toml values.
+    """
+    env = os.environ.copy()
+    if not _SECRETS_TOML_PATH.exists():
+        logger.warning("Secrets file not found: %s", _SECRETS_TOML_PATH)
+        return env
+
+    try:
+        with open(_SECRETS_TOML_PATH, "rb") as f:
+            data = tomllib.load(f)
+
+        loaded = 0
+        skipped = 0
+        for section, values in data.items():
+            if not isinstance(values, dict):
+                continue
+            for key, value in values.items():
+                env_key = f"{section.upper()}__{key.upper()}"
+                if env_key in os.environ:
+                    skipped += 1
+                    continue
+                # Serialize: use JSON for complex types, plain str for primitives
+                if isinstance(value, (list, dict)):
+                    env[env_key] = json.dumps(value)
+                elif isinstance(value, bool):
+                    env[env_key] = str(value).lower()
+                else:
+                    env[env_key] = str(value)
+                loaded += 1
+
+        logger.info(
+            "Loaded %d config entries from %s (%d skipped, already in env)",
+            loaded, _SECRETS_TOML_PATH, skipped,
+        )
+    except Exception:
+        logger.exception("Failed to load secrets from %s", _SECRETS_TOML_PATH)
+
+    return env
+
+
+_PR_AGENT_ENV: dict[str, str] | None = None
+
+
+def _get_pr_agent_env() -> dict[str, str]:
+    """Lazily build and cache the pr-agent environment."""
+    global _PR_AGENT_ENV
+    if _PR_AGENT_ENV is None:
+        _PR_AGENT_ENV = _build_pr_agent_env()
+    return _PR_AGENT_ENV
 
 # ---------------------------------------------------------------------------
 # MCP Server
@@ -76,6 +143,7 @@ async def _run_pr_agent(args: list[str]) -> str:
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=_get_pr_agent_env(),
         )
         stdout, stderr = await asyncio.wait_for(
             process.communicate(),
@@ -230,7 +298,7 @@ async def _auto_review_pr(pr_url: str) -> None:
                 "[WEBHOOK] Action '%s' completed for %s. Output length: %d chars",
                 action, pr_url, len(output),
             )
-            logger.debug("[WEBHOOK] Action '%s' output:\n%s", action, output[:3000])
+            logger.info("[WEBHOOK] Action '%s' output:\n%s", action, output[:5000])
         except Exception:
             logger.exception("[WEBHOOK] Action '%s' failed for %s", action, pr_url)
     logger.info("[WEBHOOK] All auto-actions completed for PR: %s", pr_url)
