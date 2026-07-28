@@ -23,7 +23,10 @@ from starlette.responses import JSONResponse, Response
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-PR_AGENT_EXE = r"C:\Users\tengfei.ma\pr_agent_env\Scripts\pr-agent.exe"
+PR_AGENT_EXE = os.environ.get(
+    "PR_AGENT_EXE",
+    r"C:\Users\tengfei.ma\pr_agent_env\Scripts\pr-agent.exe",
+)
 SUBPROCESS_TIMEOUT = 300  # seconds
 
 HOST = "0.0.0.0"
@@ -71,6 +74,7 @@ def _build_pr_agent_env() -> dict[str, str]:
 
         loaded = 0
         skipped = 0
+        injected_keys: list[str] = []
         for section, values in data.items():
             if not isinstance(values, dict):
                 continue
@@ -87,11 +91,29 @@ def _build_pr_agent_env() -> dict[str, str]:
                 else:
                     env[env_key] = str(value)
                 loaded += 1
+                # Log key with masked value for debugging
+                raw = str(value)
+                masked = raw[:4] + "***" + raw[-2:] if len(raw) > 8 else "***"
+                injected_keys.append(f"  {env_key} = {masked}")
 
         logger.info(
             "Loaded %d config entries from %s (%d skipped, already in env)",
             loaded, _SECRETS_TOML_PATH, skipped,
         )
+        if injected_keys:
+            logger.info("Injected env vars:\n%s", "\n".join(injected_keys))
+
+        # Also log what was skipped (already present in shell env)
+        skipped_keys = [
+            f"{s.upper()}__{k.upper()}"
+            for s, vals in data.items()
+            if isinstance(vals, dict)
+            for k in vals
+            if f"{s.upper()}__{k.upper()}" in os.environ
+        ]
+        if skipped_keys:
+            logger.info("Skipped (already in shell env): %s", skipped_keys)
+
     except Exception:
         logger.exception("Failed to load secrets from %s", _SECRETS_TOML_PATH)
 
@@ -101,10 +123,15 @@ def _build_pr_agent_env() -> dict[str, str]:
 _PR_AGENT_ENV: dict[str, str] | None = None
 
 
+# Set to True during debugging to rebuild env on every call
+_DEBUG_REBUILD_ENV = True
+
+
 def _get_pr_agent_env() -> dict[str, str]:
-    """Lazily build and cache the pr-agent environment."""
+    """Lazily build and cache the pr-agent environment.
+    When _DEBUG_REBUILD_ENV is True, rebuild on every call."""
     global _PR_AGENT_ENV
-    if _PR_AGENT_ENV is None:
+    if _PR_AGENT_ENV is None or _DEBUG_REBUILD_ENV:
         _PR_AGENT_ENV = _build_pr_agent_env()
     return _PR_AGENT_ENV
 
