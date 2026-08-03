@@ -363,7 +363,9 @@ async def handle_webhook(request: Request) -> Response:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
 
     action = payload.get("action", "")
-    if action != "opened":
+    # Gitea uses "synchronized" (with d) when source branch is re-pushed;
+    # "synchronize" is kept for GitHub-style payloads / older versions.
+    if action not in ["opened", "synchronize", "synchronized"]:
         logger.info("[WEBHOOK] Ignoring pull_request action: %s", action)
         return JSONResponse({"status": "ignored", "reason": f"action '{action}' not handled"})
 
