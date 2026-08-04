@@ -1,3 +1,5 @@
+**English** | **[中文](README.zh-CN.md)**
+
 # PR-Agent MCP SSE Server
 
 A MCP (Model Context Protocol) SSE server that exposes [pr-agent](https://github.com/Codium-ai/pr-agent) CLI commands as MCP tools, with optional Gitea webhook integration for automatic PR review.
@@ -15,9 +17,11 @@ A MCP (Model Context Protocol) SSE server that exposes [pr-agent](https://github
 pr-agent-mcp/
 ├── server.py            # Main MCP SSE server and webhook handler
 ├── run.ps1              # PowerShell startup script
+├── requirements.txt     # Python dependencies
 ├── buggy_samples.py     # Intentional bug samples for pr-agent testing
 ├── test.http            # HTTP test requests (VS Code REST Client / similar)
 ├── README.md
+├── README.zh-CN.md
 └── .gitignore
 ```
 
@@ -29,15 +33,17 @@ pr-agent-mcp/
 
 ## Setup
 
-### 1. Install pr-agent
+### 1. Install dependencies
 
-Install pr-agent in a dedicated virtual environment:
+Create a virtual environment and install server dependencies:
 
 ```powershell
-python -m venv pr_agent_env
-pr_agent_env\Scripts\activate
-pip install pr-agent
+python -m venv mcp_env
+mcp_env\Scripts\activate
+pip install -r requirements.txt
 ```
+
+> `requirements.txt` only contains `mcp` (the MCP framework). **pr-agent is NOT a Python dependency of this server** — it is called as a subprocess via the path configured in `server.py`. Make sure pr-agent is already installed somewhere on the machine.
 
 ### 2. Configure credentials
 
