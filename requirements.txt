@@ -8,4 +8,4 @@
 #   pip install -r requirements.txt
 
 # MCP framework + SSE transport (brings in uvicorn, starlette, sse-starlette)
-mcp>=1.2.0
+mcp>=1.2.0,<2.0.0

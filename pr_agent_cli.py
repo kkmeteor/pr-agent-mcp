@@ -17,7 +17,7 @@ from pathlib import Path
 
 PR_AGENT_EXE = os.environ.get(
     "PR_AGENT_EXE",
-    r"C:\Users\tengfei.ma\pr_agent_env\Scripts\pr-agent.exe",
+    r"C:\Users\kkmet\env_pr_agent\Scripts\pr-agent.exe",
 )
 SECRETS_PATH = Path.home() / ".secrets.toml"
 
