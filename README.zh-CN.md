@@ -21,6 +21,7 @@
 pr-agent-mcp/
 ├── server.py            # MCP SSE 服务主程序 & Webhook 处理器
 ├── run.ps1              # PowerShell 启动脚本
+├── requirements.txt     # Python 依赖清单
 ├── buggy_samples.py     # 故意包含缺陷的样本代码，用于测试 pr-agent 检出能力
 ├── test.http            # HTTP 测试请求文件（配合 VS Code REST Client 使用）
 ├── README.md            # 英文文档
@@ -40,15 +41,17 @@ pr-agent-mcp/
 
 ## 部署步骤
 
-### 1. 安装 pr-agent
+### 1. 安装依赖
 
-建议在独立虚拟环境中安装：
+创建虚拟环境并安装服务依赖：
 
 ```powershell
-python -m venv pr_agent_env
-pr_agent_env\Scripts\activate
-pip install pr-agent
+python -m venv mcp_env
+mcp_env\Scripts\activate
+pip install -r requirements.txt
 ```
+
+> `requirements.txt` 只包含 `mcp`（MCP 框架）。**pr-agent 不是本服务的 Python 依赖** —— 服务通过 `server.py` 中配置的路径以 subprocess 方式调用它。请确保机器上已安装 pr-agent。
 
 ### 2. 配置凭据
 

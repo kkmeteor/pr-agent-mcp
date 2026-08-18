@@ -1,0 +1,15 @@
+services:
+  pr-agent-mcp:
+    build: .
+    container_name: pr-agent-mcp
+    ports:
+      - "9000:9000"
+    environment:
+      # pr-agent binary path inside the container (set by Dockerfile, shown here for reference)
+      - PR_AGENT_EXE=/app/venv/bin/pr-agent
+    volumes:
+      # Mount your ~/.secrets.toml so the container can read API keys / provider config
+      # On Windows, ${USERPROFILE} resolves to your home directory
+      - ${USERPROFILE}/.secrets.toml:/root/.secrets.toml:ro
+    restart: unless-stopped
+    command: ["python", "server.py", "--transport", "both"]
