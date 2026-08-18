@@ -1,14 +1,15 @@
 **[English](README.md)** | **中文**
 
-# PR-Agent MCP SSE Server
+# PR-Agent MCP Server
 
-基于 MCP（Model Context Protocol）协议的MCP服务器，将 [pr-agent](https://github.com/Codium-ai/pr-agent) CLI 命令封装为 MCP 工具对外暴露，并集成 Gitea Webhook 实现 PR 自动评审。
+基于 MCP（Model Context Protocol）协议的 MCP 服务器，将 [pr-agent](https://github.com/Codium-ai/pr-agent) CLI 命令封装为 MCP 工具对外暴露，并集成 Gitea Webhook 实现 PR 自动评审。支持 SSE 与 StreamableHTTP 两种传输协议，可本地运行或通过 Docker 部署。
 
 ---
 
 ## 功能特性
 
-- **MCP 工具暴露**：将 pr-agent 的 `review`、`describe`、`improve`、`ask`、`reflect`、`update_changelog`、`generate_labels` 等命令，通过 SSE 传输协议以标准 MCP 工具形式提供给任意兼容客户端。
+- **MCP 工具暴露**：将 pr-agent 的 `review`、`describe`、`improve`、`ask`、`reflect`、`update_changelog`、`generate_labels` 等命令，以标准 MCP 工具形式提供给任意兼容客户端。
+- **双传输协议**：SSE（`/sse`）与 StreamableHTTP（`/mcp`），通过 `--transport sse|streamable-http|both` 参数选择。
 - **Gitea Webhook 集成**：当 Gitea 仓库有新 PR 被创建（opened）时，自动触发 review、describe、improve 操作，评审结果以评论形式回写到 PR。
 - **HMAC 签名验证**：可选的 Webhook 签名校验，防止未授权请求，提升服务安全性。
 - **配置自动注入**：启动时自动读取 `~/.secrets.toml` 中的凭据信息，以环境变量形式注入 pr-agent 子进程，无需在代码中硬编码任何敏感信息。
@@ -19,9 +20,13 @@
 
 ```
 pr-agent-mcp/
-├── server.py            # MCP SSE 服务主程序 & Webhook 处理器
-├── run.ps1              # PowerShell 启动脚本
+├── server.py            # MCP 服务主程序 & Webhook 处理器
+├── run.ps1              # PowerShell 启动脚本（本地运行）
 ├── requirements.txt     # Python 依赖清单
+├── Dockerfile           # Docker 多阶段构建镜像定义
+├── docker-compose.yml   # Docker Compose 服务编排
+├── push.ps1             # 构建并推送镜像到私有 registry
+├── .dockerignore        # Docker 构建上下文排除清单
 ├── buggy_samples.py     # 故意包含缺陷的样本代码，用于测试 pr-agent 检出能力
 ├── test.http            # HTTP 测试请求文件（配合 VS Code REST Client 使用）
 ├── README.md            # 英文文档
@@ -33,27 +38,13 @@ pr-agent-mcp/
 
 ## 环境要求
 
-- Python 3.11+（依赖标准库 `tomllib`）
-- pr-agent 已安装在独立的 Python 虚拟环境中
+- **Docker + Docker Compose**（推荐）**或** Python 3.11+（依赖标准库 `tomllib`）
 - Gitea 实例（Webhook 功能可选）
+- 用户主目录下的 `~/.secrets.toml` 凭据文件（见下文）
 
 ---
 
-## 部署步骤
-
-### 1. 安装依赖
-
-创建虚拟环境并安装服务依赖：
-
-```powershell
-python -m venv mcp_env
-mcp_env\Scripts\activate
-pip install -r requirements.txt
-```
-
-> `requirements.txt` 只包含 `mcp`（MCP 框架）。**pr-agent 不是本服务的 Python 依赖** —— 服务通过 `server.py` 中配置的路径以 subprocess 方式调用它。请确保机器上已安装 pr-agent。
-
-### 2. 配置凭据
+## 配置凭据
 
 在用户主目录下创建 `~/.secrets.toml`，填入 Git 平台和 LLM 的凭据：
 
@@ -67,33 +58,94 @@ key = "sk-your-openai-api-key"
 ```
 
 > 支持其他 LLM 提供商，参考 pr-agent 官方文档配置对应的 section。
-
-### 3. 修改 `server.py` 中的路径常量
-
-打开 `server.py`，将以下常量修改为你的实际环境路径：
-
-```python
-PR_AGENT_EXE = r"C:\path\to\pr_agent_env\Scripts\pr-agent.exe"
-HOST = "0.0.0.0"
-PORT = 9000
-```
-
-| 常量 | 说明 |
-|------|------|
-| `PR_AGENT_EXE` | pr-agent 可执行文件的完整路径 |
-| `HOST` | 监听地址，`0.0.0.0` 表示接受所有网络接口的连接 |
-| `PORT` | 监听端口，默认 `9000` |
-
-### 4.（可选）配置 Webhook 密钥
-
-在 `server.py` 中设置 `WEBHOOK_SECRET`，值需与 Gitea Webhook 中填写的 Secret 保持一致。  
-留空则跳过签名验证（**不建议在生产环境使用**）。
+>
+> 环境变量 `SECRETS_TOML_PATH` 可覆盖默认路径（`~/.secrets.toml`），Docker 镜像通过它定位挂载进来的凭据文件。
 
 ---
 
-## 使用方式
+## Docker 部署（推荐）
 
-### 启动服务
+### 1. 本地构建并启动
+
+```powershell
+docker compose up -d --build
+```
+
+该命令会：
+
+1. 构建镜像（多阶段构建：在 venv 中安装 `pr-agent` 与 `mcp` 依赖，运行时阶段安装 `git`）。
+2. 将你的用户主目录**只读挂载**到容器内 `/host-home`，使容器能够读取 `~/.secrets.toml`。
+3. 将宿主机 `9000` 端口映射到容器 `9000` 端口。
+4. 以 SSE + StreamableHTTP 双传输方式启动服务。
+
+> 容器挂载的是 `${USERPROFILE}`（整个主目录）而非单个 `.secrets.toml` 文件。若挂载的宿主文件不存在，Docker 会创建一个**同名目录**而非文件，导致容器内报 `IsADirectoryError` —— 挂载父目录可避免此坑。
+
+### 2. 推送镜像到私有 registry
+
+```powershell
+# 构建 + 打标签 + 推送（默认推送到 10.10.11.194:1000/pr-agent-mcp:latest）
+.\push.ps1
+
+# 推送到其他 registry / 指定版本号 / 跳过构建
+.\push.ps1 -Registry "192.168.1.100:5000" -Tag "v1.0.0" -NoBuild
+```
+
+### 3. 在其他机器上运行（如测试机）
+
+将 `docker-compose.yml` 拷贝到目标机器，并把 `build: .` 改为 `image: 10.10.11.194:1000/pr-agent-mcp:latest`，然后：
+
+```powershell
+docker pull 10.10.11.194:1000/pr-agent-mcp:latest
+docker compose up -d
+```
+
+或不使用 compose 文件直接运行：
+
+```powershell
+docker run -d \
+  --name pr-agent-mcp \
+  -p 9000:9000 \
+  -v $env:USERPROFILE:/host-home:ro \
+  -e SECRETS_TOML_PATH=/host-home/.secrets.toml \
+  --restart unless-stopped \
+  10.10.11.194:1000/pr-agent-mcp:latest
+```
+
+### 容器管理
+
+```powershell
+# 查看日志
+docker compose logs -f
+
+# 停止并删除
+docker compose down
+
+# 重启
+docker compose restart
+```
+
+---
+
+## 本地运行（不使用 Docker）
+
+### 1. 安装依赖
+
+创建虚拟环境并安装服务依赖：
+
+```powershell
+python -m venv mcp_env
+mcp_env\Scripts\activate
+pip install -r requirements.txt
+```
+
+> `requirements.txt` 只包含 `mcp`（MCP 框架）。**pr-agent 不是本服务的 Python 依赖** —— 服务通过 `server.py` 中配置的路径（或环境变量 `PR_AGENT_EXE`）以 subprocess 方式调用它。请确保机器上已安装 pr-agent。
+
+### 2.（可选）配置 Webhook 密钥
+
+在 `server.py` 中设置 `WEBHOOK_SECRET`，值需与 Gitea Webhook 中填写的 Secret 保持一致。
+留空则跳过签名验证（**不建议在生产环境使用**）。
+
+### 3. 启动服务
 
 ```powershell
 .\run.ps1
@@ -103,27 +155,35 @@ PORT = 9000
 
 ```powershell
 python server.py
+python server.py --transport sse               # 仅 SSE
+python server.py --transport streamable-http   # 仅 StreamableHTTP
 ```
 
 启动成功后，控制台将输出：
 
 ```
-Starting PR-Agent MCP SSE Server on 0.0.0.0:9000
-SSE endpoint:     http://0.0.0.0:9000/sse
-Webhook endpoint: http://0.0.0.0:9000/webhook
-pr-agent path:    C:\...\pr-agent.exe
+Starting PR-Agent MCP Server on 0.0.0.0:9000
+SSE endpoint:          http://0.0.0.0:9000/sse
+StreamableHTTP endpoint: http://0.0.0.0:9000/mcp
+Webhook endpoint:      http://0.0.0.0:9000/webhook
+pr-agent path:         /app/venv/bin/pr-agent
 INFO:     Uvicorn running on http://0.0.0.0:9000 (Press CTRL+C to quit)
 ```
 
-### 服务端点
+---
+
+## 服务端点
 
 | 端点 | 方法 | 说明 |
 |------|------|------|
 | `/sse` | GET | MCP SSE 连接端点，供 AI Agent / IDE 接入使用 |
+| `/mcp` | POST | MCP StreamableHTTP 端点 |
 | `/messages/` | POST | MCP 消息传输端点（SSE 协议配套） |
 | `/webhook` | POST | Gitea Webhook 接收端点，触发自动 PR 评审 |
 
-### MCP 工具列表
+---
+
+## MCP 工具列表
 
 | 工具名 | 说明 |
 |--------|------|
@@ -135,7 +195,9 @@ INFO:     Uvicorn running on http://0.0.0.0:9000 (Press CTRL+C to quit)
 | `update_changelog` | 根据 PR 内容自动更新变更日志 |
 | `generate_labels` | 根据 PR 内容自动生成标签 |
 
-### 接入 AI Agent / IDE
+---
+
+## 接入 AI Agent / IDE
 
 在支持 MCP 协议的客户端（如 Qoder、Cursor 等）中添加远程 MCP Server：
 
@@ -151,7 +213,9 @@ INFO:     Uvicorn running on http://0.0.0.0:9000 (Press CTRL+C to quit)
 
 连接后即可调用上述所有工具。
 
-### 配置 Gitea Webhook（自动评审）
+---
+
+## 配置 Gitea Webhook（自动评审）
 
 1. 进入 Gitea 仓库 → **Settings → Webhooks → Add Webhook**
 2. 填写配置：
