@@ -2,7 +2,7 @@
 
 # PR-Agent MCP SSE Server
 
-基于 MCP（Model Context Protocol）协议的 SSE 服务器，将 [pr-agent](https://github.com/Codium-ai/pr-agent) CLI 命令封装为 MCP 工具对外暴露，并集成 Gitea Webhook 实现 PR 自动评审。
+基于 MCP（Model Context Protocol）协议的MCP服务器，将 [pr-agent](https://github.com/Codium-ai/pr-agent) CLI 命令封装为 MCP 工具对外暴露，并集成 Gitea Webhook 实现 PR 自动评审。
 
 ---
 
