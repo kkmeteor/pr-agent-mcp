@@ -52,7 +52,9 @@ logger = logging.getLogger("pr-agent-mcp")
 # ---------------------------------------------------------------------------
 # Load pr-agent config from ~/.secrets.toml
 # ---------------------------------------------------------------------------
-_SECRETS_TOML_PATH = Path.home() / ".secrets.toml"
+# Allow override via env var (useful in Docker where the file is bind-mounted
+# from the host's home directory to a different container path).
+_SECRETS_TOML_PATH = Path(os.environ.get("SECRETS_TOML_PATH", str(Path.home() / ".secrets.toml")))
 
 
 def _build_pr_agent_env() -> dict[str, str]:
@@ -67,6 +69,14 @@ def _build_pr_agent_env() -> dict[str, str]:
     env = os.environ.copy()
     if not _SECRETS_TOML_PATH.exists():
         logger.warning("Secrets file not found: %s", _SECRETS_TOML_PATH)
+        return env
+    if _SECRETS_TOML_PATH.is_dir():
+        logger.error(
+            "Secrets path is a directory (expected a file): %s\n"
+            "This usually happens when Docker bind-mounts a non-existent host file. "
+            "Ensure the .secrets.toml file exists on the host before starting the container.",
+            _SECRETS_TOML_PATH,
+        )
         return env
 
     try:

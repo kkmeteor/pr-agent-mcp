@@ -7,9 +7,13 @@ services:
     environment:
       # pr-agent binary path inside the container (set by Dockerfile, shown here for reference)
       - PR_AGENT_EXE=/app/venv/bin/pr-agent
+      # Path to secrets file inside the container
+      - SECRETS_TOML_PATH=/host-home/.secrets.toml
     volumes:
-      # Mount your ~/.secrets.toml so the container can read API keys / provider config
-      # On Windows, ${USERPROFILE} resolves to your home directory
-      - ${USERPROFILE}/.secrets.toml:/root/.secrets.toml:ro
+      # Mount user home directory (read-only) so the container can read ~/.secrets.toml
+      # This is more reliable than mounting a single file — Docker creates a directory
+      # if the source file doesn't exist, causing IsADirectoryError.
+      # On Windows, ${USERPROFILE} resolves to your home directory.
+      - ${USERPROFILE}:/host-home:ro
     restart: unless-stopped
     command: ["python", "server.py", "--transport", "both"]
